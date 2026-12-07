@@ -7,7 +7,7 @@ import {
   generateRollPool,
   resolveBlindCheckSubSeed,
 } from '@digitalcanopy/reels-engine';
-import type { CabinetRewardGrant } from '../shared/cabinet';
+import type { CabinetBridge, CabinetRewardGrant } from '../shared/cabinet';
 import { clamp, hashFloat } from '../shared/deterministic';
 import {
   createInitialWarState,
@@ -51,6 +51,7 @@ export interface CartridgeSimulationConfig {
   rollCount?: number;
   shufflePerformance?: ShufflePerformance;
   baseSkillRatio?: number;
+  cabinetBridge?: CabinetBridge;
 }
 
 export interface CartridgeSimulationResult<TArtifact> {
@@ -166,6 +167,7 @@ export async function simulateWarSecondWindCartridge(
     state: clash.state,
     steps,
   });
+  await config.cabinetBridge?.grantRewards(cabinetGrant);
 
   return {
     cartridgeId: warSecondWindManifest.cartridgeId,
@@ -289,6 +291,7 @@ export async function simulateSectorSmugglerCartridge(
     state,
     steps,
   });
+  await config.cabinetBridge?.grantRewards(cabinetGrant);
 
   return {
     cartridgeId: sectorSmugglerManifest.cartridgeId,

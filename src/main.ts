@@ -1,6 +1,11 @@
 import './styles.css';
 import type { DramaScoreBreakdown } from '@digitalcanopy/dramacast';
 import type { CabinetRewardGrant } from './shared/cabinet';
+import {
+  buildDartUpCosmeticDropPayload,
+  buildHubProfileTitlePayload,
+  createBrowserCabinetBridge,
+} from './shared/cabinet';
 import type { ShuffleMinigameId, ShufflePerformance } from './cartridges/war-second-wind';
 import { scoreShufflePerformance } from './cartridges/war-second-wind';
 import { WebGlVectorReelRenderer, buildStarChartVectorScene } from './cartridges/sector-smuggler';
@@ -22,6 +27,7 @@ let selectedShuffle: ShuffleMinigameId = 'blind-overhand-shuffle';
 let tapStartedAt = 0;
 let tapTimes: number[] = [];
 let tapPoints: Array<{ x: number; y: number; timestampMs: number }> = [];
+const cabinetBridge = createBrowserCabinetBridge();
 
 app.innerHTML = `
   <section class="hero">
@@ -117,13 +123,27 @@ function renderBreakdowns(breakdowns: readonly DramaScoreBreakdown[]): string {
 function renderRewards(grant: CabinetRewardGrant): string {
   const titles = grant.titles.length ? grant.titles.map((title) => `<span class="chip">${escapeHtml(title)}</span>`).join('') : '<span class="muted">No titles granted</span>';
   const cosmetics = grant.cosmetics
-    .map((item) => `<li><strong>${escapeHtml(item.displayName)}</strong><span>${escapeHtml(item.kind)} · ${escapeHtml(item.scope)}</span></li>`)
+    .map((item) => `<li><strong>${escapeHtml(item.displayName)}</strong><span>${escapeHtml(item.kind)} - ${escapeHtml(item.scope)}</span></li>`)
     .join('');
+  const hubPayload = buildHubProfileTitlePayload(grant);
+  const dartPayload = buildDartUpCosmeticDropPayload(grant);
+  const achievementCodes = hubPayload.titles
+    .map((title) => `<span class="chip"><code>${escapeHtml(title.achievementCode)}</code></span>`)
+    .join('');
+  const dartUnlocks = dartPayload.unlocks.length
+    ? dartPayload.unlocks
+        .map((item) => `<li><strong>${escapeHtml(item.assetId)}</strong><span>${escapeHtml(item.assetCategory)} - ownership grant</span></li>`)
+        .join('')
+    : '<li><span class="muted">No Dart Up cross-game cosmetics in this chapter</span></li>';
   return `
     <p class="eyebrow">Cabinet bridge</p>
     <h2>Unlocks & profile titles</h2>
     <div class="chips">${titles}</div>
     <ul class="reward-list">${cosmetics}</ul>
+    <h3>Prepared Hub title payload</h3>
+    <div class="chips">${achievementCodes || '<span class="muted">No Hub titles</span>'}</div>
+    <h3>Dart Up ownership payload</h3>
+    <ul class="reward-list">${dartUnlocks}</ul>
   `;
 }
 
@@ -232,6 +252,7 @@ async function runSelectedCartridge(): Promise<void> {
       matchId: document.querySelector<HTMLInputElement>('#match-id')!.value.trim() || 'demo-match-001',
       playerId: document.querySelector<HTMLInputElement>('#player-id')!.value.trim() || 'Tymz',
       rollCount: Number(document.querySelector<HTMLInputElement>('#roll-count')!.value) || 15,
+      cabinetBridge,
     };
     if (selectedCartridge === 'war-second-wind') {
       const result = await simulateWarSecondWindCartridge({ ...config, shufflePerformance: currentPerformance() });
