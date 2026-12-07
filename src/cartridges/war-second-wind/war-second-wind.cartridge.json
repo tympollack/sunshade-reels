@@ -1,0 +1,67 @@
+{
+  "cartridgeId": "war-second-wind",
+  "version": "1.0.0",
+  "title": "War: Second Wind — Deterministic Shuffle & Comeback",
+  "genre": "strategy",
+  "minReelsEngineVersion": "0.1.0",
+  "viewport": {
+    "width": 1080,
+    "height": 1920,
+    "aspectRatio": "9:16",
+    "cameraMode": "board_overview"
+  },
+  "eventTags": [
+    "ALWAYS_WAR_CLASH",
+    "TRUMP_DECLARED",
+    "MUSKETEER_ASCENSION",
+    "SECOND_WIND_CHECKPOINT",
+    "DECK_EXHAUSTION"
+  ],
+  "dramaWeights": {
+    "comebackSwingWeight": 1.25,
+    "nearMissWeight": 1.15,
+    "miracleTierWeight": 1.1,
+    "misfireRecoveryWeight": 1.2,
+    "streakMomentumWeight": 1.05
+  },
+  "telemetryFields": [
+    { "key": "round", "type": "uint16", "min": 0, "max": 2000 },
+    { "key": "warDepth", "type": "uint16", "min": 0, "max": 16 },
+    { "key": "p1Cards", "type": "uint16", "min": 0, "max": 54 },
+    { "key": "p2Cards", "type": "uint16", "min": 0, "max": 54 },
+    { "key": "potSize", "type": "uint16", "min": 0, "max": 54 },
+    { "key": "phase", "type": "enum", "enumValues": ["idle", "result", "warPending", "warResult", "secondWindPause", "gameOver"] },
+    { "key": "deckWearLayer", "type": "uint16", "min": 0, "max": 5 }
+  ],
+  "supportsPresencePiP": true,
+  "metadata": {
+    "ruleset": {
+      "deckCards": 54,
+      "initialCardsPerPlayer": 18,
+      "secondWindCards": 18,
+      "alwaysWar": true,
+      "warFaceDownCards": 3,
+      "tiedBattleCardsBurn": true,
+      "musketeerRankSource": "firstPlayerOneWarBurn",
+      "trumpSuitSource": "firstSameSuitClash",
+      "secondWindDiscardCheckpoint": true
+    },
+    "blindShuffleMinigames": [
+      "blind-overhand-shuffle",
+      "blind-bridge-shuffle",
+      "ccg-star-pattern-rhythm"
+    ],
+    "dramaHeuristics": {
+      "warChainWeight": 0.18,
+      "lowCardTensionThreshold": 5,
+      "oneCardMiracleThreshold": 1,
+      "secondWindComebackBoost": 0.24,
+      "trumpStreakMomentumBoost": 0.1
+    },
+    "cabinet": {
+      "unlockNamespace": "wsw",
+      "deckWearLayers": ["fresh-linen", "scuffed-edges", "powder-burns", "saber-nicks", "bloodied-felt", "legendary-musketeer"],
+      "profileTitles": ["Second Wind", "Musketeer of the Last Hold", "Against All Odds"]
+    }
+  }
+}
