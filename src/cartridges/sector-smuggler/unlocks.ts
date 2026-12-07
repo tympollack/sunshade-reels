@@ -37,11 +37,11 @@ export function evaluateSmugglerCabinetRewards(input: {
 
   if (didWin) {
     cosmetics.push(cosmetic('smug-cabinet-sector-runner', 'cabinet', 'Sector Runner cabinet plaque'));
-    cosmetics.push(cosmetic('dartup-hull-smuggler-ghoststripe', 'hull-cosmetic', 'Ghost Stripe hull livery', { game: 'dart-up' }));
+    cosmetics.push(cosmetic('dartup-hull-smuggler-ghoststripe', 'hull-cosmetic', 'Ghost Stripe hull livery', { game: 'dart-up', assetId: 'smuggler_hull_ghoststripe', assetCategory: 'hulls' }));
   }
   if (input.state.contrabandHoldCount >= 3 && didWin) {
     titles.add('Smuggler King');
-    cosmetics.push(cosmetic('dartup-swarm-crimson-manifest', 'swarm-cosmetic', 'Crimson Manifest drone swarm', { game: 'dart-up' }));
+    cosmetics.push(cosmetic('dartup-swarm-crimson-manifest', 'swarm-cosmetic', 'Crimson Manifest drone swarm', { game: 'dart-up', assetId: 'crimson_manifest_trail', assetCategory: 'trails' }));
   }
   if (input.state.renegadePivotUsed) {
     titles.add('Renegade Pivot');
@@ -49,7 +49,7 @@ export function evaluateSmugglerCabinetRewards(input: {
   }
   if (input.state.hullIntegrity > 0 && input.state.hullIntegrity <= 5) {
     titles.add('Ghost Ship');
-    cosmetics.push(cosmetic('dartup-hull-ghostship-plating', 'hull-cosmetic', 'Ghost Ship plating', { hullIntegrity: input.state.hullIntegrity }));
+    cosmetics.push(cosmetic('dartup-hull-ghostship-plating', 'hull-cosmetic', 'Ghost Ship plating', { game: 'dart-up', assetId: 'smuggler_hull_ghostship_plating', assetCategory: 'hulls', hullIntegrity: input.state.hullIntegrity }));
   }
   for (const entry of entries) {
     if (entry.badge === 'SMUGGLER_KING') titles.add('Smuggler King');
