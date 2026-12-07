@@ -241,6 +241,25 @@ function renderSmuggler(result: CartridgeSimulationResult<SmugglerSimulationArti
   `;
 }
 
+// A match ID identifies one immutable run. When the user has not explicitly
+// typed an ID, every run attempt is a new match and gets a fresh identity, so
+// changing seeds can never silently collide with an earlier run's rewards.
+// Once the user edits the field, their ID is used verbatim and the cabinet
+// bridge rejects conflicting reruns honestly instead of dropping them.
+let matchIdCustomized = false;
+let runAttemptCounter = 0;
+
+function resolveMatchId(): string {
+  const input = document.querySelector<HTMLInputElement>('#match-id')!;
+  if (matchIdCustomized && input.value.trim()) {
+    return input.value.trim();
+  }
+  runAttemptCounter += 1;
+  const generated = `match-${Date.now().toString(36)}-${runAttemptCounter}`;
+  input.value = generated;
+  return generated;
+}
+
 async function runSelectedCartridge(): Promise<void> {
   const status = document.querySelector('#run-status')!;
   const results = document.querySelector('#results')!;
@@ -249,7 +268,7 @@ async function runSelectedCartridge(): Promise<void> {
   try {
     const config = {
       rootSeed: document.querySelector<HTMLInputElement>('#root-seed')!.value.trim() || 'sunshade-demo-seed',
-      matchId: document.querySelector<HTMLInputElement>('#match-id')!.value.trim() || 'demo-match-001',
+      matchId: resolveMatchId(),
       playerId: document.querySelector<HTMLInputElement>('#player-id')!.value.trim() || 'Tymz',
       rollCount: Number(document.querySelector<HTMLInputElement>('#roll-count')!.value) || 15,
       cabinetBridge,
@@ -308,4 +327,8 @@ document.querySelector('#clear-taps')!.addEventListener('click', () => {
 
 document.querySelector('#run-cartridge')!.addEventListener('click', () => {
   void runSelectedCartridge();
+});
+
+document.querySelector<HTMLInputElement>('#match-id')!.addEventListener('input', () => {
+  matchIdCustomized = true;
 });

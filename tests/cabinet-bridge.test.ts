@@ -7,6 +7,7 @@ import {
   buildCabinetSyncEnvelope,
   buildDartUpCosmeticDropPayload,
   buildHubProfileTitlePayload,
+  createBrowserCabinetBridge,
   type CabinetRewardGrant,
   type CabinetSyncEnvelope,
 } from '../src/shared/cabinet';
@@ -130,7 +131,94 @@ describe('cabinet synchronization contracts', () => {
     expect((requests[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer token-123');
     expect(JSON.parse(String(requests[0].init?.body)).dartUpCosmetics.unlocks).toHaveLength(2);
   });
+
+  it('preserves entries written by other bridge instances sharing the same storage', async () => {
+    // Regression: two browser tabs each hold a bridge over the same localStorage.
+    // Alternating writes must never erase one another's grants or outbox entries.
+    const storage = new MemoryCabinetStorage();
+    const tabOne = new DurableCabinetBridge({ storage });
+    const tabTwo = new DurableCabinetBridge({ storage });
+
+    await tabOne.grantRewards(grant);
+    await tabTwo.grantRewards({ ...grant, matchId: 'match-2', titles: ['Ghost Ship'] });
+    await tabOne.grantRewards({ ...grant, matchId: 'match-3', titles: ['Second Wind'] });
+
+    const fresh = new DurableCabinetBridge({ storage });
+    const matchIds = (await fresh.listGrants('player-1')).map((row) => row.matchId).sort();
+    expect(matchIds).toEqual(['match-1', 'match-2', 'match-3']);
+    expect(await fresh.pendingSyncCount()).toBe(3);
+  });
+
+  it('retries persistence after a rejected storage write instead of reporting false success', async () => {
+    // Regression: when setItem throws (e.g. quota), nothing may be cached, so a
+    // later retry must attempt the write again rather than dedupe a phantom grant.
+    const storage = new MemoryCabinetStorage();
+    let writesArmed = false;
+    const flaky = {
+      get length() { return storage.length; },
+      key: (index: number) => storage.key(index),
+      getItem: (key: string) => storage.getItem(key),
+      removeItem: (key: string) => storage.removeItem(key),
+      setItem(key: string, value: string) {
+        if (!writesArmed) throw new Error('QuotaExceededError');
+        storage.setItem(key, value);
+      },
+    };
+    const bridge = new DurableCabinetBridge({ storage: flaky });
+
+    await expect(bridge.grantRewards(grant)).rejects.toThrow('QuotaExceededError');
+    expect(await bridge.listGrants('player-1')).toHaveLength(0);
+
+    writesArmed = true;
+    await bridge.grantRewards(grant);
+    expect(await bridge.listGrants('player-1')).toHaveLength(1);
+    expect(await bridge.pendingSyncCount()).toBe(1);
+  });
+
+  it('rejects conflicting reruns that reuse an immutable match identity', async () => {
+    const storage = new MemoryCabinetStorage();
+    const bridge = new DurableCabinetBridge({ storage });
+    await bridge.grantRewards(grant);
+
+    await expect(
+      bridge.grantRewards({ ...grant, titles: ['Ghost Ship'], cosmetics: [] })
+    ).rejects.toThrow(/immutable run/);
+
+    // Identical retry of the same run remains a no-op, not an error.
+    await expect(bridge.grantRewards(cloneGrant(grant))).resolves.toBeUndefined();
+    expect(await bridge.listGrants('player-1')).toHaveLength(1);
+  });
+
+  it('falls back to in-memory storage when the browser denies localStorage access', () => {
+    // Regression: accessing window.localStorage itself can throw a SecurityError;
+    // the factory must not blank the page in that situation.
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: Object.create(null, {
+        localStorage: {
+          get() {
+            throw new Error('SecurityError: access denied');
+          },
+        },
+      }),
+    });
+    try {
+      const bridge = createBrowserCabinetBridge();
+      expect(bridge).toBeInstanceOf(InMemoryCabinetBridge);
+    } finally {
+      if (originalWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+      }
+    }
+  });
 });
+
+function cloneGrant(value: CabinetRewardGrant): CabinetRewardGrant {
+  return JSON.parse(JSON.stringify(value)) as CabinetRewardGrant;
+}
 
 describe('cartridge simulation cabinet bridge integration', () => {
   it('records generated cabinet rewards through the configured bridge exactly once', async () => {

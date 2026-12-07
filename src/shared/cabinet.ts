@@ -25,6 +25,8 @@ export interface CabinetKeyValueStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
+  key(index: number): string | null;
+  readonly length: number;
 }
 
 export interface HubProfileTitleSyncPayload {
@@ -78,12 +80,6 @@ export interface CabinetSyncEnvelope {
 
 export interface CabinetSyncClient {
   publishGrant(envelope: CabinetSyncEnvelope): Promise<void>;
-}
-
-interface DurableCabinetState {
-  version: 1;
-  grants: CabinetRewardGrant[];
-  outbox: CabinetSyncEnvelope[];
 }
 
 function clone<T>(value: T): T {
@@ -180,6 +176,14 @@ export function buildCabinetSyncEnvelope(grant: CabinetRewardGrant, updatedAt = 
 export class MemoryCabinetStorage implements CabinetKeyValueStorage {
   private readonly values = new Map<string, string>();
 
+  get length(): number {
+    return this.values.size;
+  }
+
+  key(index: number): string | null {
+    return Array.from(this.values.keys())[index] ?? null;
+  }
+
   getItem(key: string): string | null {
     return this.values.get(key) ?? null;
   }
@@ -233,9 +237,27 @@ export interface CabinetSyncSummary {
   failed: number;
 }
 
-export class DurableCabinetBridge implements CabinetBridge {
-  private state: DurableCabinetState | null = null;
+interface DurableCabinetEntry {
+  version: 1;
+  grant: CabinetRewardGrant;
+  envelope: CabinetSyncEnvelope | null;
+}
 
+function grantFingerprint(grant: CabinetRewardGrant): string {
+  const { grantedAt: _grantedAt, ...identity } = grant;
+  return JSON.stringify(identity);
+}
+
+/**
+ * Durable cabinet bridge backed by per-entry storage keys.
+ *
+ * Each match's reward document lives under its own key, so concurrent browser
+ * tabs never overwrite one another's entries and a failed write leaves no
+ * phantom in-memory state behind: every operation reads storage fresh, and the
+ * entry document (grant + outbox envelope) is written in a single atomic
+ * setItem before any publish attempt.
+ */
+export class DurableCabinetBridge implements CabinetBridge {
   constructor(
     private readonly options: {
       storage: CabinetKeyValueStorage;
@@ -246,88 +268,118 @@ export class DurableCabinetBridge implements CabinetBridge {
   ) {}
 
   async grantRewards(grant: CabinetRewardGrant): Promise<void> {
-    const state = this.loadState();
-    const exists = state.grants.some((existing) =>
-      existing.playerId === grant.playerId &&
-      existing.cartridgeId === grant.cartridgeId &&
-      existing.matchId === grant.matchId
-    );
-    if (!exists) {
-      state.grants.push(clone(grant));
-      state.outbox.push(buildCabinetSyncEnvelope(grant, this.now().toISOString()));
-      this.persistState(state);
+    const key = this.entryKey(grant.cartridgeId, grant.matchId, grant.playerId);
+    const existing = this.readEntry(key);
+    if (!existing) {
+      const entry: DurableCabinetEntry = {
+        version: 1,
+        grant: clone(grant),
+        envelope: buildCabinetSyncEnvelope(grant, this.now().toISOString()),
+      };
+      this.options.storage.setItem(key, JSON.stringify(entry));
+    } else if (grantFingerprint(existing.grant) !== grantFingerprint(grant)) {
+      throw new Error(
+        `Match "${grant.matchId}" already has recorded cabinet rewards that differ from this run. ` +
+          'A match ID identifies one immutable run; use a fresh match ID for a new run.'
+      );
     }
     await this.publishPendingGrants();
   }
 
   async listGrants(playerId: string): Promise<CabinetRewardGrant[]> {
-    return this.loadState().grants
+    return this.readEntries()
+      .map(([, entry]) => entry.grant)
       .filter((grant) => grant.playerId === playerId)
       .map((grant) => clone(grant));
   }
 
   async publishPendingGrants(): Promise<CabinetSyncSummary> {
-    const state = this.loadState();
+    const entries = this.readEntries().filter(([, entry]) => entry.envelope !== null);
     if (!this.options.syncClient) {
-      return { synced: 0, pending: state.outbox.length, failed: 0 };
+      return { synced: 0, pending: entries.length, failed: 0 };
     }
 
     let synced = 0;
     let failed = 0;
-    const remaining: CabinetSyncEnvelope[] = [];
-    for (const envelope of state.outbox) {
+    let pending = 0;
+    for (const [key, entry] of entries) {
+      const envelope = entry.envelope!;
       try {
         await this.options.syncClient.publishGrant(clone(envelope));
         synced += 1;
+        this.writeEntry(key, { ...entry, envelope: null });
       } catch (error) {
         failed += 1;
-        remaining.push({
-          ...envelope,
-          attemptCount: envelope.attemptCount + 1,
-          lastError: error instanceof Error ? error.message : String(error),
-          updatedAt: this.now().toISOString(),
+        pending += 1;
+        this.writeEntry(key, {
+          ...entry,
+          envelope: {
+            ...envelope,
+            attemptCount: envelope.attemptCount + 1,
+            lastError: error instanceof Error ? error.message : String(error),
+            updatedAt: this.now().toISOString(),
+          },
         });
       }
     }
-    state.outbox = remaining;
-    this.persistState(state);
-    return { synced, pending: remaining.length, failed };
+    return { synced, pending, failed };
   }
 
   async pendingSyncCount(): Promise<number> {
-    return this.loadState().outbox.length;
+    return this.readEntries().filter(([, entry]) => entry.envelope !== null).length;
   }
 
-  private storageKey(): string {
-    return `${this.options.namespace ?? 'sunshade-reels'}:cabinet-bridge:v1`;
+  private entryPrefix(): string {
+    return `${this.options.namespace ?? 'sunshade-reels'}:cabinet-bridge:v1:entry:`;
+  }
+
+  private entryKey(cartridgeId: string, matchId: string, playerId: string): string {
+    return `${this.entryPrefix()}${cartridgeId}:${matchId}:${playerId}`;
   }
 
   private now(): Date {
     return this.options.now?.() ?? new Date();
   }
 
-  private loadState(): DurableCabinetState {
-    if (this.state) return this.state;
-    const raw = this.options.storage.getItem(this.storageKey());
-    if (!raw) {
-      this.state = { version: 1, grants: [], outbox: [] };
-      return this.state;
+  private entryKeys(): string[] {
+    const prefix = this.entryPrefix();
+    const keys: string[] = [];
+    for (let index = 0; index < this.options.storage.length; index += 1) {
+      const key = this.options.storage.key(index);
+      if (key && key.startsWith(prefix)) keys.push(key);
     }
-    try {
-      const parsed = JSON.parse(raw) as Partial<DurableCabinetState>;
-      this.state = {
-        version: 1,
-        grants: Array.isArray(parsed.grants) ? parsed.grants : [],
-        outbox: Array.isArray(parsed.outbox) ? parsed.outbox : [],
-      };
-    } catch {
-      this.state = { version: 1, grants: [], outbox: [] };
-    }
-    return this.state;
+    return keys;
   }
 
-  private persistState(state: DurableCabinetState): void {
-    this.options.storage.setItem(this.storageKey(), JSON.stringify(state));
+  private readEntry(key: string): DurableCabinetEntry | null {
+    const raw = this.options.storage.getItem(key);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Partial<DurableCabinetEntry>;
+      if (!parsed.grant || typeof parsed.grant !== 'object') return null;
+      return {
+        version: 1,
+        grant: parsed.grant as CabinetRewardGrant,
+        envelope: parsed.envelope && typeof parsed.envelope === 'object'
+          ? (parsed.envelope as CabinetSyncEnvelope)
+          : null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private readEntries(): Array<[string, DurableCabinetEntry]> {
+    const entries: Array<[string, DurableCabinetEntry]> = [];
+    for (const key of this.entryKeys()) {
+      const entry = this.readEntry(key);
+      if (entry) entries.push([key, entry]);
+    }
+    return entries;
+  }
+
+  private writeEntry(key: string, entry: DurableCabinetEntry): void {
+    this.options.storage.setItem(key, JSON.stringify(entry));
   }
 }
 
@@ -335,13 +387,17 @@ export function createBrowserCabinetBridge(options: {
   syncClient?: CabinetSyncClient;
   namespace?: string;
 } = {}): CabinetBridge {
-  if (typeof window !== 'undefined' && window.localStorage) {
+  if (typeof window !== 'undefined') {
     try {
+      // Accessing window.localStorage itself can throw a SecurityError when the
+      // browser denies storage, so the probe must live inside the try block.
+      const storage = window.localStorage;
+      if (!storage) return new InMemoryCabinetBridge();
       const probeKey = 'sunshade-reels:storage-probe';
-      window.localStorage.setItem(probeKey, '1');
-      window.localStorage.removeItem(probeKey);
+      storage.setItem(probeKey, '1');
+      storage.removeItem(probeKey);
       return new DurableCabinetBridge({
-        storage: window.localStorage,
+        storage,
         namespace: options.namespace,
         syncClient: options.syncClient,
       });
