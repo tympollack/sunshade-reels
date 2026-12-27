@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
+    "lint": "eslint --max-warnings 1",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -15,7 +16,10 @@
     "@digitalcanopy/reels-engine": "0.1.1"
   },
   "devDependencies": {
+    "@digitalcanopy/eslint-config": "^0.2.0",
     "@types/node": "20.19.43",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
     "typescript": "5.9.3",
     "vite": "6.4.6",
     "vitest": "4.1.12"
